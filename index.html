@@ -3,6 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<!-- standalone mode when added to the home screen: true fullscreen, no browser UI -->
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Yard Truck Driver — Tractor-Trailer Simulator</title>
 <style>
   html, body {
@@ -43,6 +47,14 @@
     padding: 10px 16px; touch-action: manipulation;
   }
   @media (pointer: coarse) { #fsBtn { display: block; } }
+  /* one-time hint when the browser refuses fullscreen (iPhone Safari) */
+  #fsHint {
+    display: none; position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+    max-width: 86vw; z-index: 30; text-align: center;
+    font: 500 13px "Segoe UI", Arial, sans-serif; line-height: 1.45;
+    color: #f5f6f8; background: rgba(23,24,28,.95); border: 1px solid #3c3f46;
+    border-radius: 10px; padding: 12px 16px; box-shadow: 0 6px 24px rgba(0,0,0,.5);
+  }
 </style>
 </head>
 <body>
@@ -54,8 +66,10 @@
     <br>Yard layout is seed-based: share <b>?seed=…</b> in the address to replay the same yard.
     Drag the on-screen steering wheel (bottom-left) to steer, and the gas/brake slider (bottom-right) to drive.
     On a phone the game fills the screen — first tap goes fullscreen (or use the ⛶ button).
+    <br>On iPhone, for a truly chrome-free screen use <b>Share → Add to Home Screen</b> and open the game from there.
   </div>
   <button id="fsBtn" type="button">⛶ Fullscreen</button>
+  <div id="fsHint"></div>
   <script src="game.js"></script>
 </body>
 </html>

@@ -26,25 +26,56 @@ const LOGICAL_H = canvas.height;
 const IS_TOUCH = (window.matchMedia && matchMedia("(pointer: coarse)").matches) || "ontouchstart" in window;
 const view = { scale: 1, ox: 0, oy: 0 };   // logical -> physical canvas mapping
 
+// Visible viewport size. visualViewport excludes browser chrome (Safari toolbars);
+// innerWidth/innerHeight on iOS include the area hidden behind them.
+function viewportMetrics() {
+  const vv = window.visualViewport;
+  return { w: (vv && vv.width) || window.innerWidth,
+           h: (vv && vv.height) || window.innerHeight };
+}
+
 function resizeCanvas() {
   if (!IS_TOUCH) { view.scale = 1; view.ox = 0; view.oy = 0; return; }
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width  = Math.round(window.innerWidth  * dpr);
-  canvas.height = Math.round(window.innerHeight * dpr);
+  const m = viewportMetrics();
+  canvas.width  = Math.round(m.w * dpr);
+  canvas.height = Math.round(m.h * dpr);
+  // explicit CSS px so the canvas matches the VISIBLE area exactly
+  // (overrides any 100vw/100vh stylesheet sizing, which overshoots on iOS)
+  canvas.style.width  = Math.round(m.w) + "px";
+  canvas.style.height = Math.round(m.h) + "px";
   view.scale = Math.min(canvas.width / LOGICAL_W, canvas.height / LOGICAL_H);
   view.ox = (canvas.width  - LOGICAL_W * view.scale) / 2;
   view.oy = (canvas.height - LOGICAL_H * view.scale) / 2;
 }
 
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+               (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let fsHintShown = false;
+function fsHint() {
+  // full screen is genuinely unavailable — explain the real workaround once
+  if (fsHintShown) return;
+  fsHintShown = true;
+  const h = document.getElementById("fsHint");
+  if (!h) return;
+  h.textContent = IS_IOS
+    ? "Safari cannot go fullscreen. Tap the Share button → “Add to Home Screen”, then open the game from the home-screen icon — it will fill the screen."
+    : "The browser blocked full screen. Try opening this page from the device menu, or rotate to landscape.";
+  h.style.display = "block";
+  setTimeout(() => { h.style.display = "none"; }, 8000);
+}
+
 function goFullscreen() {
   document.body.classList.add("fs");
+  const el = document.documentElement;
+  const rf = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
   try {
-    const p = document.documentElement.requestFullscreen &&
-              document.documentElement.requestFullscreen({ navigationUI: "hide" });
-    if (p && p.then) p.then(lockLandscape, () => {});
+    const p = rf && rf.call(el, { navigationUI: "hide" });
+    if (p && p.then) p.then(lockLandscape, fsHint);
+    else if (!rf) fsHint();          // no Fullscreen API at all (iPhone Safari)
     else lockLandscape();
-  } catch (e) { /* iOS iPhone has no Fullscreen API — CSS fullscreen-ish still applies */ }
-  setTimeout(resizeCanvas, 80);
+  } catch (e) { fsHint(); }
+  setTimeout(resizeCanvas, 120);
 }
 function lockLandscape() {
   try {
@@ -64,6 +95,10 @@ document.addEventListener("fullscreenchange", () => {
   setTimeout(resizeCanvas, 80);
 });
 window.addEventListener("resize", resizeCanvas);
+// Safari/Chrome fire visualViewport resize when toolbars show/hide —
+// the visible area changes even when window "resize" does not.
+if (window.visualViewport)
+  window.visualViewport.addEventListener("resize", resizeCanvas);
 resizeCanvas();
 
 // ---------- World / scale ----------
