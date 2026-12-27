@@ -13,6 +13,59 @@
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
+// ---------- Responsive sizing / phone fullscreen ----------
+// The game is DESIGNED at a fixed logical resolution (1200 x 680 px; the
+// world fills it exactly: 60 m * 20 px/m = 1200, 34 m * 20 = 680). All
+// drawing below uses LOGICAL_W/LOGICAL_H coordinates.
+// On touch devices (phones/tablets) the canvas backing store is resized to
+// the real screen pixels and `view` maps the logical rectangle onto it,
+// letterboxed and centered — so everything scales to the screen size.
+// On desktop the canvas stays 1200x680 and view is the identity transform.
+const LOGICAL_W = canvas.width;
+const LOGICAL_H = canvas.height;
+const IS_TOUCH = (window.matchMedia && matchMedia("(pointer: coarse)").matches) || "ontouchstart" in window;
+const view = { scale: 1, ox: 0, oy: 0 };   // logical -> physical canvas mapping
+
+function resizeCanvas() {
+  if (!IS_TOUCH) { view.scale = 1; view.ox = 0; view.oy = 0; return; }
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width  = Math.round(window.innerWidth  * dpr);
+  canvas.height = Math.round(window.innerHeight * dpr);
+  view.scale = Math.min(canvas.width / LOGICAL_W, canvas.height / LOGICAL_H);
+  view.ox = (canvas.width  - LOGICAL_W * view.scale) / 2;
+  view.oy = (canvas.height - LOGICAL_H * view.scale) / 2;
+}
+
+function goFullscreen() {
+  document.body.classList.add("fs");
+  try {
+    const p = document.documentElement.requestFullscreen &&
+              document.documentElement.requestFullscreen({ navigationUI: "hide" });
+    if (p && p.then) p.then(lockLandscape, () => {});
+    else lockLandscape();
+  } catch (e) { /* iOS iPhone has no Fullscreen API — CSS fullscreen-ish still applies */ }
+  setTimeout(resizeCanvas, 80);
+}
+function lockLandscape() {
+  try {
+    if (screen.orientation && screen.orientation.lock)
+      screen.orientation.lock("landscape").catch(() => {});
+  } catch (e) { /* not supported — game still runs in whatever orientation */ }
+}
+if (IS_TOUCH) {
+  // browsers require a user gesture for fullscreen: first tap triggers it
+  window.addEventListener("pointerdown", () => goFullscreen(), { once: true });
+  window.addEventListener("orientationchange", () => setTimeout(resizeCanvas, 150));
+  const fsBtn = document.getElementById("fsBtn");
+  if (fsBtn) fsBtn.addEventListener("click", goFullscreen);
+}
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement) document.body.classList.remove("fs");
+  setTimeout(resizeCanvas, 80);
+});
+window.addEventListener("resize", resizeCanvas);
+resizeCanvas();
+
 // ---------- World / scale ----------
 const S = 20;                        // pixels per meter
 const WORLD_W = 60;                  // meters
@@ -244,13 +297,15 @@ window.addEventListener("keyup", e => {
 // geared: WHEEL_RATIO road-wheel degrees per hand-wheel degree
 // (45° full lock = 540° of hand-wheel = 1.5 turns each way from center).
 const WHEEL_RATIO = 12;
-const STEER_WHEEL = { x: 76, y: canvas.height - 76, r: 44 };
+const STEER_WHEEL = { x: 76, y: LOGICAL_H - 76, r: 44 };
 let wheelDrag = null;               // { last } pointer angle while held on the wheel
 
 function canvasPos(e) {
   const r = canvas.getBoundingClientRect();
-  return { x: (e.clientX - r.left) * canvas.width / r.width,
-           y: (e.clientY - r.top)  * canvas.height / r.height };
+  // client px -> physical canvas px -> logical game coordinates
+  const x = (e.clientX - r.left) * canvas.width / r.width;
+  const y = (e.clientY - r.top)  * canvas.height / r.height;
+  return { x: (x - view.ox) / view.scale, y: (y - view.oy) / view.scale };
 }
 canvas.addEventListener("pointerdown", e => {
   const p = canvasPos(e);
@@ -507,13 +562,13 @@ function roundRectPath(x, y, w, h, r) {
 function drawWorld() {
   // asphalt
   ctx.fillStyle = "#3a3c41";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
   ctx.strokeStyle = "rgba(255,255,255,0.035)"; ctx.lineWidth = 1;
   for (let i = 4; i < WORLD_W; i += 4) {
-    ctx.beginPath(); ctx.moveTo(i * S, 0); ctx.lineTo(i * S, canvas.height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(i * S, 0); ctx.lineTo(i * S, LOGICAL_H); ctx.stroke();
   }
   for (let j = 4; j < WORLD_H; j += 4) {
-    ctx.beginPath(); ctx.moveTo(0, j * S); ctx.lineTo(canvas.width, j * S); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, j * S); ctx.lineTo(LOGICAL_W, j * S); ctx.stroke();
   }
 
   // goal zone (dock apron)
@@ -742,17 +797,17 @@ function drawHUD() {
 
   // top-right: speed + gear + steering + articulation (tractor vs trailer)
   ctx.fillStyle = "rgba(0,0,0,0.55)";
-  ctx.fillRect(canvas.width - 210, 10, 200, 72);
+  ctx.fillRect(LOGICAL_W - 210, 10, 200, 72);
   const gear = veh.v > 0.05 ? "D" : (veh.v < -0.05 ? "R" : "N");
   ctx.fillStyle = "#9adcf0"; ctx.textAlign = "right";
-  ctx.fillText(`${Math.abs(veh.v * KMH).toFixed(1)} km/h  [${gear}]`, canvas.width - 20, 30);
+  ctx.fillText(`${Math.abs(veh.v * KMH).toFixed(1)} km/h  [${gear}]`, LOGICAL_W - 20, 30);
   ctx.fillStyle = "#cfd3da";
-  ctx.fillText(`STEER ${(veh.delta * 180 / Math.PI).toFixed(0)}°`, canvas.width - 20, 52);
+  ctx.fillText(`STEER ${(veh.delta * 180 / Math.PI).toFixed(0)}°`, LOGICAL_W - 20, 52);
   ctx.fillStyle = bAbsDeg > BETA_JACK_WARN * 180 / Math.PI ? "#e74c3c" : "#cfd3da";
-  ctx.fillText(`ARTIC ${bAbsDeg.toFixed(0)}°`, canvas.width - 20, 72);
+  ctx.fillText(`ARTIC ${bAbsDeg.toFixed(0)}°`, LOGICAL_W - 20, 72);
 
   // bottom-center: articulation gauge (-90°..+90° mapped to the bar)
-  const gx = canvas.width / 2, gy = canvas.height - 26;
+  const gx = LOGICAL_W / 2, gy = LOGICAL_H - 26;
   ctx.fillStyle = "rgba(0,0,0,0.55)";
   ctx.fillRect(gx - 220, gy - 32, 440, 48);
   const barW = 320, barX = gx - barW / 2, barY = gy - 12;
@@ -777,13 +832,13 @@ function drawHUD() {
   if (warnMsg && Math.floor(performance.now() / 250) % 2 === 0) {
     ctx.fillStyle = "#e74c3c";
     ctx.font = "bold 22px Segoe UI, Arial"; ctx.textAlign = "center";
-    ctx.fillText(warnMsg, canvas.width / 2, 108);
+    ctx.fillText(warnMsg, LOGICAL_W / 2, 108);
   }
 
   // objective
   ctx.fillStyle = "rgba(207,211,218,0.8)";
   ctx.font = "12.5px Segoe UI, Arial"; ctx.textAlign = "center";
-  ctx.fillText("Objective: loop the yard, then COUNTER-STEER to reverse the trailer tail-first into DOCK 2 (right side). Drive in front-first will NOT count — stop with the trailer fully inside the green zone.", canvas.width / 2, 24);
+  ctx.fillText("Objective: loop the yard, then COUNTER-STEER to reverse the trailer tail-first into DOCK 2 (right side). Drive in front-first will NOT count — stop with the trailer fully inside the green zone.", LOGICAL_W / 2, 24);
 
   drawSteeringWheel();
   drawThrottleSlider();
@@ -791,13 +846,13 @@ function drawHUD() {
   // win overlay
   if (won) {
     ctx.fillStyle = "rgba(10,12,16,0.78)";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
     ctx.fillStyle = "#2ecc71"; ctx.font = "bold 44px Segoe UI, Arial"; ctx.textAlign = "center";
-    ctx.fillText("DELIVERY COMPLETE", canvas.width / 2, canvas.height / 2 - 50);
+    ctx.fillText("DELIVERY COMPLETE", LOGICAL_W / 2, LOGICAL_H / 2 - 50);
     ctx.fillStyle = "#cfd3da"; ctx.font = "20px Segoe UI, Arial";
-    ctx.fillText(`Time: ${wonTime.toFixed(1)} s        Collisions: ${hits}`, canvas.width / 2, canvas.height / 2 + 2);
+    ctx.fillText(`Time: ${wonTime.toFixed(1)} s        Collisions: ${hits}`, LOGICAL_W / 2, LOGICAL_H / 2 + 2);
     ctx.fillStyle = "#f0b429"; ctx.font = "16px Segoe UI, Arial";
-    ctx.fillText(`Seed: ${SEED}    —    Press R to retry · N for a new random yard`, canvas.width / 2, canvas.height / 2 + 44);
+    ctx.fillText(`Seed: ${SEED}    —    Press R to retry · N for a new random yard`, LOGICAL_W / 2, LOGICAL_H / 2 + 44);
   }
 }
 
@@ -809,6 +864,13 @@ function frame(now) {
 
   const sub = 3, sdt = dt / sub;   // sub-step physics for stability
   for (let i = 0; i < sub; i++) step(sdt);
+
+  // letterbox: black bars first (physical pixels), then map logical 1200x680
+  // onto the screen via the view transform (identity on desktop)
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(view.scale, 0, 0, view.scale, view.ox, view.oy);
 
   drawWorld();
   drawTruck();
