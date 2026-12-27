@@ -326,81 +326,6 @@ window.addEventListener("keyup", e => {
   if (k === " ") keys.space = false;
 });
 
-// ---------- Steering-wheel widget (middle-left; drag with mouse or thumb) ----------
-// The drawn wheel is bound to veh.delta: A/D keys (or dragging the wheel)
-// rotate it, and dragging it rotates the road wheels. Hand-wheel rotation is
-// geared: WHEEL_RATIO road-wheel degrees per hand-wheel degree
-// (45° full lock = 540° of hand-wheel = 1.5 turns each way from center).
-const WHEEL_RATIO = 12;
-const STEER_WHEEL = { x: 92, y: LOGICAL_H / 2, r: 72 };
-let wheelDrag = null;               // { id, last } pointer id + angle while held on the wheel
-
-function canvasPos(e) {
-  const r = canvas.getBoundingClientRect();
-  // client px -> physical canvas px -> logical game coordinates
-  const x = (e.clientX - r.left) * canvas.width / r.width;
-  const y = (e.clientY - r.top)  * canvas.height / r.height;
-  return { x: (x - view.ox) / view.scale, y: (y - view.oy) / view.scale };
-}
-canvas.addEventListener("pointerdown", e => {
-  const p = canvasPos(e);
-  if (Math.hypot(p.x - STEER_WHEEL.x, p.y - STEER_WHEEL.y) <= STEER_WHEEL.r * 1.6) {
-    // Each widget remembers WHICH pointer owns it, so two thumbs can steer
-    // and drive at the same time (multitouch).
-    if (wheelDrag) return;   // wheel already held by another finger
-    wheelDrag = { id: e.pointerId, last: Math.atan2(p.y - STEER_WHEEL.y, p.x - STEER_WHEEL.x) };
-  } else if (nearSlider(p)) {
-    if (pedal.dragging) return;   // slider already held by another finger
-    pedal.dragId = e.pointerId;
-    pedal.dragging = true;
-    pedal.target = pedalValueAtY(p.y);
-  } else {
-    return;
-  }
-  try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
-  e.preventDefault();
-});
-canvas.addEventListener("pointermove", e => {
-  const p = canvasPos(e);
-  if (wheelDrag && e.pointerId === wheelDrag.id) {
-    const a = Math.atan2(p.y - STEER_WHEEL.y, p.x - STEER_WHEEL.x);
-    const d = normAngle(a - wheelDrag.last);
-    wheelDrag.last = a;
-    // clockwise drag (screen coords) = positive steer = right, same as D
-    veh.delta = clamp(veh.delta + d / WHEEL_RATIO, -MAX_STEER, MAX_STEER);
-  } else if (pedal.dragging && e.pointerId === pedal.dragId) {
-    pedal.target = pedalValueAtY(p.y);
-  }
-});
-// ---------- Throttle / brake slider (middle-right; drag with finger) ----------
-// Vertical pedal: top = +10, middle = 0, bottom = -6 — target speed in km/h
-// (+ forward, - reverse). The knob eases toward the finger at PEDAL_RATE
-// units/s — it never jumps as fast as the finger moves. While no key is
-// pressed, the knob value is the target speed: set +3 and the truck drives
-// 3 km/h, never more. Releasing the finger returns the target to 0, so the
-// truck coasts to a stop by itself.
-const PEDAL_UP = 10, PEDAL_DN = -6, PEDAL_RATE = 12;   // units per second
-const SLIDER = { x: 1128, yTop: 150, yBot: 530 };
-const pedal = { target: 0, value: 0, dragging: false };
-const PEDAL_PPU = (SLIDER.yBot - SLIDER.yTop) / (PEDAL_UP - PEDAL_DN);  // px per unit
-const pedalY = v => SLIDER.yTop + (PEDAL_UP - v) * PEDAL_PPU;
-const pedalValueAtY = y => clamp(PEDAL_UP - (y - SLIDER.yTop) / PEDAL_PPU, PEDAL_DN, PEDAL_UP);
-const nearSlider = p => Math.abs(p.x - SLIDER.x) <= 52 &&
-                        p.y >= SLIDER.yTop - 30 && p.y <= SLIDER.yBot + 30;
-
-// Release only the drag OWNED by the pointer that went up — lifting the
-// steering thumb must not kill the throttle finger, and vice versa.
-function endPointerDrag(e) {
-  if (wheelDrag && e.pointerId === wheelDrag.id) wheelDrag = null;
-  if (pedal.dragging && e.pointerId === pedal.dragId) {
-    pedal.dragging = false;
-    pedal.dragId = null;
-    pedal.target = 0;       // releasing the throttle eases the target back to 0
-  }
-}
-canvas.addEventListener("pointerup", endPointerDrag);
-canvas.addEventListener("pointercancel", endPointerDrag);
-
 // ---------- Vehicle state ----------
 // Tractor reference point = rear drive axle = fifth-wheel pivot.
 // Trailer state is a single heading; its rear-axle position is derived.
@@ -409,8 +334,6 @@ let veh, time, hits, won, wonTime, flash, lastHitAt, warnMsg;
 function reset() {
   veh = { px: START.px, py: START.py, at: START.at, ar: START.ar, delta: 0, v: 0 };
   time = 0; hits = 0; won = false; wonTime = 0; flash = 0; lastHitAt = -9; warnMsg = "";
-  pedal.value = 0; pedal.target = 0; pedal.dragging = false; pedal.dragId = null;
-  wheelDrag = null;
 }
 reset();
 
@@ -509,10 +432,6 @@ function step(dt) {
   time += dt;
   flash = Math.max(0, flash - dt * 2);
 
-  // throttle slider knob eases toward the finger target, rate-limited so it
-  // never keeps up with a fast finger drag
-  pedal.value += clamp(pedal.target - pedal.value, -PEDAL_RATE * dt, PEDAL_RATE * dt);
-
   // snapshot for collision revert
   const prev = { px: veh.px, py: veh.py, at: veh.at, ar: veh.ar, delta: veh.delta, v: veh.v };
 
@@ -538,13 +457,6 @@ function step(dt) {
   } else if (keys.s) {
     if (veh.v > 0.05) veh.v = clamp(veh.v - BRAKE * dt, 0, MAX_FWD);
     else veh.v = clamp(veh.v - ACCEL * dt, -MAX_REV, MAX_FWD);   // engage reverse once stopped
-  } else if (Math.abs(pedal.value) > 0.01) {
-    // touch slider: knob value = TARGET SPEED in km/h (+ forward, - reverse).
-    // The truck ramps toward it (engine accel / brake rate) and then HOLDS it —
-    // slider at +3 means 3 km/h, never more.
-    const vT = pedal.value / KMH;
-    const rate = Math.abs(vT) > Math.abs(veh.v) ? ACCEL : BRAKE;
-    veh.v += clamp(vT - veh.v, -rate * dt, rate * dt);
   } else {
     veh.v -= clamp(veh.v, -ROLLING * dt, ROLLING * dt);
   }
@@ -748,79 +660,6 @@ function drawTruck() {
   ctx.beginPath(); ctx.arc(veh.px * S, veh.py * S, 3, 0, Math.PI * 2); ctx.fill();
 }
 
-// ---------- Steering-wheel widget (drawn from veh.delta, so A/D spin it) ----------
-function drawSteeringWheel() {
-  const { x, y, r } = STEER_WHEEL;
-  ctx.save();
-  ctx.translate(x, y);
-  // dial backdrop
-  ctx.fillStyle = "rgba(0,0,0,0.55)";
-  ctx.beginPath(); ctx.arc(0, 0, r + 18, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.10)"; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(0, 0, r + 18, 0, Math.PI * 2); ctx.stroke();
-  // rotate the whole wheel by the geared hand-wheel angle
-  ctx.rotate(veh.delta * WHEEL_RATIO);
-  // rim: dark outer tire + lighter inner ring
-  ctx.strokeStyle = "#1c1e22"; ctx.lineWidth = 13;
-  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
-  ctx.strokeStyle = "#565a63"; ctx.lineWidth = 7;
-  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
-  // 12-o'clock marker: yellow while centered, so rotation is readable
-  ctx.strokeStyle = "#f0b429"; ctx.lineWidth = 7;
-  ctx.beginPath(); ctx.arc(0, 0, r, -Math.PI / 2 - 0.32, -Math.PI / 2 + 0.32); ctx.stroke();
-  // three spokes: left, right, down
-  ctx.strokeStyle = "#565a63"; ctx.lineWidth = 10; ctx.lineCap = "round";
-  for (const a of [0, Math.PI, Math.PI / 2]) {
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * 16, Math.sin(a) * 16);
-    ctx.lineTo(Math.cos(a) * (r - 6), Math.sin(a) * (r - 6));
-    ctx.stroke();
-  }
-  // hub
-  ctx.fillStyle = "#3a3d44";
-  ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-  ctx.fillStyle = "rgba(207,211,218,0.7)";
-  ctx.font = "12px Segoe UI, Arial"; ctx.textAlign = "center";
-  ctx.fillText("STEERING — drag to turn", x, y - r - 28);
-}
-
-// ---------- Throttle slider widget (drawn from pedal.value) ----------
-function drawThrottleSlider() {
-  const { x, yTop, yBot } = SLIDER;
-  const yZero = pedalY(0);
-  // panel backdrop
-  ctx.fillStyle = "rgba(0,0,0,0.55)";
-  ctx.fillRect(x - 42, yTop - 32, 84, (yBot - yTop) + 60);
-  ctx.strokeStyle = "rgba(255,255,255,0.10)"; ctx.lineWidth = 1;
-  ctx.strokeRect(x - 42, yTop - 32, 84, (yBot - yTop) + 60);
-  // track: green up-zone, red down-zone
-  ctx.lineWidth = 11; ctx.lineCap = "round";
-  ctx.strokeStyle = "rgba(46,204,113,0.35)";
-  ctx.beginPath(); ctx.moveTo(x, yTop); ctx.lineTo(x, yZero); ctx.stroke();
-  ctx.strokeStyle = "rgba(231,76,60,0.45)";
-  ctx.beginPath(); ctx.moveTo(x, yZero); ctx.lineTo(x, yBot); ctx.stroke();
-  // zero tick
-  ctx.strokeStyle = "#cfd3da"; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(x - 16, yZero); ctx.lineTo(x + 16, yZero); ctx.stroke();
-  // labels
-  ctx.fillStyle = "rgba(207,211,218,0.85)";
-  ctx.font = "13px Consolas, monospace"; ctx.textAlign = "right";
-  ctx.fillText("+10", x - 20, yTop + 5);
-  ctx.fillText("0",   x - 20, yZero + 5);
-  ctx.fillText("-6",  x - 20, yBot + 5);
-  ctx.fillStyle = "rgba(207,211,218,0.7)";
-  ctx.font = "12px Segoe UI, Arial"; ctx.textAlign = "center";
-  ctx.fillText("km/h TARGET", x, yTop - 40);
-  // knob at the eased value
-  const ky = pedalY(pedal.value);
-  ctx.fillStyle = pedal.dragging ? "#f0b429" : "#cfd3da";
-  ctx.strokeStyle = "#17181b"; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.arc(x, ky, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = "#17181b"; ctx.font = "bold 13px Consolas, monospace"; ctx.textAlign = "center";
-  ctx.fillText(Math.abs(pedal.value) < 0.05 ? "0" : pedal.value.toFixed(0), x, ky + 4.5);
-}
-
 function drawHUD() {
   const beta = normAngle(veh.at - veh.ar);
   const bAbsDeg = Math.abs(beta) * 180 / Math.PI;
@@ -885,9 +724,6 @@ function drawHUD() {
   ctx.fillStyle = "rgba(207,211,218,0.8)";
   ctx.font = "12.5px Segoe UI, Arial"; ctx.textAlign = "center";
   ctx.fillText("Objective: loop the yard, then COUNTER-STEER to reverse the trailer tail-first into DOCK 2 (right side). Drive in front-first will NOT count — stop with the trailer fully inside the green zone.", LOGICAL_W / 2, 24);
-
-  drawSteeringWheel();
-  drawThrottleSlider();
 
   // win overlay
   if (won) {
