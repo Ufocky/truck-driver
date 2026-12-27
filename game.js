@@ -333,7 +333,7 @@ window.addEventListener("keyup", e => {
 // (45° full lock = 540° of hand-wheel = 1.5 turns each way from center).
 const WHEEL_RATIO = 12;
 const STEER_WHEEL = { x: 92, y: LOGICAL_H / 2, r: 72 };
-let wheelDrag = null;               // { last } pointer angle while held on the wheel
+let wheelDrag = null;               // { id, last } pointer id + angle while held on the wheel
 
 function canvasPos(e) {
   const r = canvas.getBoundingClientRect();
@@ -345,8 +345,13 @@ function canvasPos(e) {
 canvas.addEventListener("pointerdown", e => {
   const p = canvasPos(e);
   if (Math.hypot(p.x - STEER_WHEEL.x, p.y - STEER_WHEEL.y) <= STEER_WHEEL.r * 1.6) {
-    wheelDrag = { last: Math.atan2(p.y - STEER_WHEEL.y, p.x - STEER_WHEEL.x) };
+    // Each widget remembers WHICH pointer owns it, so two thumbs can steer
+    // and drive at the same time (multitouch).
+    if (wheelDrag) return;   // wheel already held by another finger
+    wheelDrag = { id: e.pointerId, last: Math.atan2(p.y - STEER_WHEEL.y, p.x - STEER_WHEEL.x) };
   } else if (nearSlider(p)) {
+    if (pedal.dragging) return;   // slider already held by another finger
+    pedal.dragId = e.pointerId;
     pedal.dragging = true;
     pedal.target = pedalValueAtY(p.y);
   } else {
@@ -357,13 +362,13 @@ canvas.addEventListener("pointerdown", e => {
 });
 canvas.addEventListener("pointermove", e => {
   const p = canvasPos(e);
-  if (wheelDrag) {
+  if (wheelDrag && e.pointerId === wheelDrag.id) {
     const a = Math.atan2(p.y - STEER_WHEEL.y, p.x - STEER_WHEEL.x);
     const d = normAngle(a - wheelDrag.last);
     wheelDrag.last = a;
     // clockwise drag (screen coords) = positive steer = right, same as D
     veh.delta = clamp(veh.delta + d / WHEEL_RATIO, -MAX_STEER, MAX_STEER);
-  } else if (pedal.dragging) {
+  } else if (pedal.dragging && e.pointerId === pedal.dragId) {
     pedal.target = pedalValueAtY(p.y);
   }
 });
@@ -383,16 +388,18 @@ const pedalValueAtY = y => clamp(PEDAL_UP - (y - SLIDER.yTop) / PEDAL_PPU, PEDAL
 const nearSlider = p => Math.abs(p.x - SLIDER.x) <= 52 &&
                         p.y >= SLIDER.yTop - 30 && p.y <= SLIDER.yBot + 30;
 
-canvas.addEventListener("pointerup",   () => {
-  wheelDrag = null;
-  pedal.dragging = false;
-  pedal.target = 0;         // releasing the throttle eases the target back to 0
-});
-canvas.addEventListener("pointercancel", () => {
-  wheelDrag = null;
-  pedal.dragging = false;
-  pedal.target = 0;
-});
+// Release only the drag OWNED by the pointer that went up — lifting the
+// steering thumb must not kill the throttle finger, and vice versa.
+function endPointerDrag(e) {
+  if (wheelDrag && e.pointerId === wheelDrag.id) wheelDrag = null;
+  if (pedal.dragging && e.pointerId === pedal.dragId) {
+    pedal.dragging = false;
+    pedal.dragId = null;
+    pedal.target = 0;       // releasing the throttle eases the target back to 0
+  }
+}
+canvas.addEventListener("pointerup", endPointerDrag);
+canvas.addEventListener("pointercancel", endPointerDrag);
 
 // ---------- Vehicle state ----------
 // Tractor reference point = rear drive axle = fifth-wheel pivot.
@@ -402,7 +409,8 @@ let veh, time, hits, won, wonTime, flash, lastHitAt, warnMsg;
 function reset() {
   veh = { px: START.px, py: START.py, at: START.at, ar: START.ar, delta: 0, v: 0 };
   time = 0; hits = 0; won = false; wonTime = 0; flash = 0; lastHitAt = -9; warnMsg = "";
-  pedal.value = 0; pedal.target = 0; pedal.dragging = false;
+  pedal.value = 0; pedal.target = 0; pedal.dragging = false; pedal.dragId = null;
+  wheelDrag = null;
 }
 reset();
 
