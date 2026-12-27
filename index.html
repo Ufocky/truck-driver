@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Yard Truck Driver — Tractor-Trailer Simulator</title>
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    background: #17181c;
+    height: 100%;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    font-family: "Segoe UI", Arial, sans-serif;
+    color: #cfd3da;
+    user-select: none;
+  }
+  h1 {
+    font-size: 15px; font-weight: 600; letter-spacing: 2px;
+    margin: 8px 0 4px; text-transform: uppercase; color: #f0b429;
+  }
+  canvas {
+    background: #2b2d31;
+    border: 2px solid #3c3f46;
+    border-radius: 6px;
+    box-shadow: 0 8px 40px rgba(0,0,0,.6);
+    touch-action: none;   /* dragging the steering wheel must not scroll the page */
+  }
+  .foot { font-size: 12px; margin: 6px 0 10px; color: #8a8f99; }
+  .foot b { color: #cfd3da; }
+</style>
+</head>
+<body>
+  <h1>Yard Truck Driver &mdash; Tractor-Trailer Reversing Sim</h1>
+  <canvas id="game" width="1200" height="680"></canvas>
+  <div class="foot">
+    <b>W</b> accelerate &nbsp;/&nbsp; <b>S</b> brake &amp; reverse &nbsp;/&nbsp;
+    <b>A</b>&nbsp;<b>D</b> steer &nbsp;/&nbsp; <b>Space</b> handbrake &nbsp;/&nbsp; <b>R</b> reset &nbsp;/&nbsp; <b>N</b> new random yard
+    <br>Yard layout is seed-based: share <b>?seed=…</b> in the address to replay the same yard.
+    Drag the on-screen steering wheel (bottom-left) to steer, and the gas/brake slider (bottom-right) to drive.
+  </div>
+  <script src="game.js"></script>
+</body>
+</html>
